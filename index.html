@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InkBall Web (超かんたん版)</title>
+  <script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; background:#0f1116; font-family: system-ui, -apple-system, Segoe UI, Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; color:#eaeef7; }
+    #ui { display:flex; gap:.5rem; align-items:center; justify-content:center; padding:10px; position:sticky; top:0; background:#0f1116; box-shadow:0 2px 0 rgba(255,255,255,.06); z-index:2; }
+    button { padding:.6rem 1rem; border-radius:10px; border:1px solid #2a2f3a; background:#151a22; color:#eaeef7; cursor:pointer; font-weight:700; }
+    button:hover { filter:brightness(1.1); }
+    #hint { font-size:.9rem; opacity:.8; margin-left:.5rem; }
+    #wrap { display:flex; justify-content:center; padding:10px; }
+    canvas { border:1px solid #2a2f3a; border-radius:12px; max-width:100%; height:auto; background:#0f1116; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <button id="startBtn">▶ スタート</button>
+    <button id="resetBtn">↻ リセット</button>
+    <button id="undoBtn">⤺ ひとつ戻す</button>
+    <button id="clearBtn">🧹 全部消す</button>
+    <span id="hint">描く: 画面をドラッグ（スマホは指でなぞる）→ スタート → ボールをゴール（緑）へ</span>
+  </div>
+  <div id="wrap"></div>
+  <script>
+    const { Engine, Render, Runner, World, Bodies, Body, Events, Composite } = Matter;
+
+    const W = 720, H = 480;
+    let engine, render, runner;
+    let ball, goal, lines = [], drawing = false, lastPoint = null, isRunning = false;
+    let walls = [];
+
+    function init() {
+      engine = Engine.create();
+      render = Render.create({
+        element: document.getElementById("wrap"),
+        engine,
+        options: { width: W, height: H, wireframes: false, background: "#0f1116", pixelRatio: window.devicePixelRatio || 1 }
+      });
+      runner = Runner.create();
+
+      // Walls
+      walls = [
+        Bodies.rectangle(W/2, H+20, W, 40, { isStatic:true, render:{ fillStyle:"#1b2230" } }),
+        Bodies.rectangle(-20, H/2, 40, H, { isStatic:true, render:{ fillStyle:"#1b2230" } }),
+        Bodies.rectangle(W+20, H/2, 40, H, { isStatic:true, render:{ fillStyle:"#1b2230" } }),
+        Bodies.rectangle(W/2, -20, W, 40, { isStatic:true, render:{ fillStyle:"#1b2230" } }),
+      ];
+      World.add(engine.world, walls);
+
+      // Obstacles (simple)
+      for (let i=0;i<4;i++) {
+        const w = 100 + Math.random()*120;
+        const h = 14 + Math.random()*20;
+        const x = 120 + Math.random()*(W-240);
+        const y = 140 + Math.random()*(H-220);
+        const rot = (Math.random()*Math.PI)-Math.PI/2;
+        const obs = Bodies.rectangle(x, y, w, h, {isStatic:true, angle:rot, render:{fillStyle:"#ffffff22"}});
+        World.add(engine.world, obs);
+      }
+
+      // Ball
+      ball = Bodies.circle(70, 90, 16, { restitution: 0.2, render:{ fillStyle:"#36c3d9" } });
+      Body.setStatic(ball, true); // start前は固定
+      World.add(engine.world, ball);
+
+      // Goal
+      goal = Bodies.rectangle(W-80, H-60, 60, 24, { isStatic:true, render:{ fillStyle:"#23c55e" } });
+      World.add(engine.world, goal);
+
+      // Collisions
+      Events.on(engine, "collisionStart", e => {
+        e.pairs.forEach(p => {
+          const a=p.bodyA, b=p.bodyB;
+          if ((a===ball && b===goal) || (a===goal && b===ball)) {
+            setTimeout(()=>{ alert("ゴール！"); resetGame(); }, 50);
+          }
+        });
+      });
+
+      Render.run(render);
+      Runner.run(runner, engine);
+
+      attachDrawHandlers(render.canvas);
+    }
+
+    function attachDrawHandlers(canvas) {
+      // helper to get offsetX/Y for both mouse and touch
+      const getPoint = (evt) => {
+        if (evt.touches && evt.touches[0]) {
+          const rect = canvas.getBoundingClientRect();
+          return { x: (evt.touches[0].clientX - rect.left) * (canvas.width/rect.width),
+                   y: (evt.touches[0].clientY - rect.top) * (canvas.height/rect.height) };
+        } else {
+          return { x: evt.offsetX, y: evt.offsetY };
+        }
+      };
+
+      const start = (e) => {
+        if (isRunning) return;
+        drawing = true; lastPoint = getPoint(e);
+      };
+      const move = (e) => {
+        if (!drawing || isRunning) return;
+        const p = getPoint(e);
+        const dx = p.x - lastPoint.x, dy = p.y - lastPoint.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 8) {
+          const line = Bodies.rectangle(
+            (lastPoint.x+p.x)/2, (lastPoint.y+p.y)/2,
+            dist, 6,
+            { isStatic: true, angle: Math.atan2(dy, dx), render:{ fillStyle:"#eaeef7" } }
+          );
+          World.add(engine.world, line);
+          lines.push(line);
+          lastPoint = p;
+        }
+      };
+      const end = ()=> drawing=false;
+
+      canvas.addEventListener("mousedown", start);
+      canvas.addEventListener("mousemove", move);
+      canvas.addEventListener("mouseup", end);
+      canvas.addEventListener("mouseleave", end);
+
+      canvas.addEventListener("touchstart", (e)=>{ e.preventDefault(); start(e); }, {passive:false});
+      canvas.addEventListener("touchmove",  (e)=>{ e.preventDefault(); move(e); }, {passive:false});
+      canvas.addEventListener("touchend",   (e)=>{ e.preventDefault(); end(); }, {passive:false});
+    }
+
+    function startGame() {
+      isRunning = true;
+      Body.setStatic(ball, false);
+    }
+    function resetGame() {
+      // full reset without reloading page
+      const world = engine.world;
+      Composite.clear(world, false, true);
+      Render.stop(render);
+      Runner.stop(runner);
+      render.canvas.remove();
+      lines = []; isRunning = false;
+      init();
+    }
+    function undoLine() {
+      if (isRunning || lines.length===0) return;
+      const last = lines.pop();
+      Composite.remove(engine.world, last);
+    }
+    function clearLines() {
+      if (isRunning || lines.length===0) return;
+      while(lines.length) Composite.remove(engine.world, lines.pop());
+    }
+
+    document.getElementById("startBtn").onclick = startGame;
+    document.getElementById("resetBtn").onclick = resetGame;
+    document.getElementById("undoBtn").onclick = undoLine;
+    document.getElementById("clearBtn").onclick = clearLines;
+
+    // boot
+    init();
+  </script>
+</body>
+</html>
